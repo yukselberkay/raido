@@ -804,10 +804,12 @@ agent works.
 │ notes.md new file                            +1 −0 · Codex │
 │ @@ -0,0 +1,1 @@                                            │
 │         1 + note                                           │
-╰────────────────────────────────────────────────────────────╯
+╰───────────────────── app.py · change 1 of 1 · file 1 of 2 ╯
 ```
 
-The bar on the left is the cursor. **`y` keeps** the change it's on, and the review
+The bar on the left is the cursor. The frame's bottom edge always names the file
+it's in and which of its changes, however long the change runs (`app.py · change 1
+of 1 · file 1 of 2`, shorter in a narrow pane), the way an AI pane names its model. **`y` keeps** the change it's on, and the review
 stops showing it. **`x` undoes** it: that part of the file goes back to how it was
 before the agent. On a file's heading, or with `Y` / `X`, they act on the whole
 file; `A` keeps everything and `U` undoes everything. Undoing a whole file or

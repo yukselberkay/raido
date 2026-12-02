@@ -386,7 +386,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                     |_| matches!(app.panes.get(&id), Some(Pane::Terminal(t)) if t.exited.is_none()),
                 )
                 .and_then(|m| m.label(usize::from(rect.width.saturating_sub(4))));
-            if let Some(label) = in_use {
+            // The review's file under the cursor, there the same way.
+            let reviewing = match app.panes.get_mut(&id) {
+                Some(Pane::Changes(view)) => {
+                    view.sync(&app.changes);
+                    view.place(&app.changes, usize::from(rect.width.saturating_sub(4)))
+                }
+                _ => None,
+            };
+            if let Some(label) = in_use.or(reviewing) {
                 let shade = if active { &theme.accent } else { &theme.muted };
                 block = block.title_bottom(
                     Line::styled(label, Style::default().fg(color(shade))).right_aligned(),

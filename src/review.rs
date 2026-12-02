@@ -1505,6 +1505,52 @@ pub struct ChangesView {
 }
 
 impl ChangesView {
+    /// The file the cursor is in, for the pane's frame, so it stays in view through
+    /// a long change: the longest label that fits in `room` columns, from
+    /// `src/app.rs · change 2 of 5 · file 1 of 3` down to `app.rs`.
+    pub fn place(&self, changes: &Changes, room: usize) -> Option<String> {
+        let row = *self.rows.get(self.cursor)?;
+        let index = row.file()?;
+        let file = changes.files.get(index)?;
+        let path = crate::workspace::printable(&file.name);
+        let base = Path::new(&file.name).file_name().map_or(path.clone(), |n| {
+            crate::workspace::printable(&n.to_string_lossy())
+        });
+        let total = file.hunks().len();
+        let (change, short) = match row.hunk() {
+            Some((_, h)) => (
+                format!("change {} of {total}", h + 1),
+                format!("{}/{total}", h + 1),
+            ),
+            None if total == 1 => ("1 change".into(), String::new()),
+            None if total > 1 => (format!("{total} changes"), String::new()),
+            None => (String::new(), String::new()),
+        };
+        let files = changes.files.len();
+        let which = if files > 1 {
+            format!("file {} of {files}", index + 1)
+        } else {
+            String::new()
+        };
+        let label = [
+            vec![&path, &change, &which],
+            vec![&path, &change],
+            vec![&path, &short],
+            vec![&base, &short],
+            vec![&base],
+        ]
+        .into_iter()
+        .map(|parts| {
+            let parts: Vec<&str> = parts
+                .into_iter()
+                .map(String::as_str)
+                .filter(|p| !p.is_empty())
+                .collect();
+            format!(" {} ", parts.join(" · "))
+        })
+        .find(|label| label.chars().count() <= room);
+        label
+    }
     /// Rebuild the rows when the changes did, keeping the cursor on the same file
     /// and hunk (or the one that took its place).
     pub fn sync(&mut self, changes: &Changes) {
@@ -2660,7 +2706,22 @@ pub(crate) mod tests {
         assert_eq!(view.rows[view.cursor], Row::Hunk(0, 0));
         view.jump(false, false);
         assert_eq!(view.rows[view.cursor], Row::Hunk(0, 1));
+        // The frame names the file and the change, however far down the change goes.
+        assert_eq!(
+            view.place(&changes, 80).as_deref(),
+            Some(" notes.txt · change 2 of 2 · file 1 of 2 ")
+        );
+        assert_eq!(
+            view.place(&changes, 20).as_deref(),
+            Some(" notes.txt · 2/2 ")
+        );
+        assert_eq!(view.place(&changes, 5), None, "no room");
         view.move_by(1);
+        assert_eq!(
+            view.place(&changes, 80).as_deref(),
+            Some(" notes.txt · change 2 of 2 · file 1 of 2 "),
+            "on a line of it too"
+        );
         let target = view.target(&changes, false).unwrap();
         let Target::Hunk(path, _) = &target else {
             panic!("{target:?}")
@@ -2680,6 +2741,11 @@ pub(crate) mod tests {
         // Next file, and its whole-file target.
         view.jump(true, false);
         assert_eq!(view.rows[view.cursor], Row::File(1));
+        assert_eq!(
+            view.place(&changes, 80).as_deref(),
+            Some(" src/main.rs · 1 change · file 2 of 2 ")
+        );
+        assert_eq!(view.place(&changes, 12).as_deref(), Some(" main.rs "));
         assert_eq!(
             view.target(&changes, false),
             Some(Target::File("src/main.rs".into()))

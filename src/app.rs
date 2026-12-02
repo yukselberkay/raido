@@ -13947,6 +13947,17 @@ env = { OPENAI_BASE_URL = "http://localhost:8080/v1" }
         }
         // x on app.py's change puts it back; Y keeps all of notes.md.
         press(&mut app, KeyCode::Char('n'), KeyModifiers::NONE);
+        // The frame's bottom edge names the file and change the cursor is in, as
+        // an AI pane's names its model, however long the change.
+        let shown = screen(&mut app, 140, 40);
+        assert!(
+            shown.iter().any(
+                |line| line.contains(" app.py · change 1 of 1 · file 1 of 2 ")
+                    && line.contains('╯')
+            ),
+            "{}",
+            shown.join("\n")
+        );
         press(&mut app, KeyCode::Char('x'), KeyModifiers::NONE);
         assert_eq!(
             std::fs::read_to_string(root.join("app.py")).unwrap(),
