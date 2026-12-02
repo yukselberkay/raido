@@ -375,7 +375,7 @@ panes; a **horizontal split** creates top/bottom panes.
 | Stacked editor panes | `Ctrl-b "` | `:split` |
 | Shell below the active pane | `Ctrl-b c` | `:term` |
 | Shell beside the active pane | `Ctrl-b C` | `:term right` |
-| Move the pane (swap, or to a whole side) | `Ctrl-b Shift-arrows` / `H J K L` | `:move right` |
+| Move the pane (swap, or to a whole side) | `Ctrl-b Shift-arrows` / `H J K L`, or `Ctrl-b w` then arrows | `:move right` |
 | Side by side ↔ stacked | `Ctrl-b Space` | `:flip` |
 
 Splits nest inside the focused pane. Splitting an editor initially shows the
@@ -557,6 +557,7 @@ Shift on many keyboard layouts. On macOS, **Ctrl means Control, not Command**.
 | `Ctrl-b Ctrl-arrows` | Resize the closest split on that axis (or drag the border between panes with the mouse) |
 | `Ctrl-b r` | Resize mode: arrows or `h j k l` resize the focused pane, as often as you like, Enter or Escape when done (macOS keeps Ctrl+arrows for switching desktops, so use this there) |
 | `Ctrl-b Shift-arrows` or `Ctrl-b H/J/K/L` | Move the pane: it trades places with the pane on that side, or, at the edge already, takes that whole side of the window (`:move right`) |
+| `Ctrl-b w` | Move mode: arrows or `h j k l` move the focused pane that way, as often as you like, Enter or Escape when done (macOS Terminal sends Shift+↑/↓ as plain arrows, so use this there) |
 | `Ctrl-b Space` | Flip the pane's split between side by side and stacked (`:flip`) |
 | `Ctrl-b o` | Cycle panes |
 | `Ctrl-b c` / `Ctrl-b C` | New terminal below / beside, in the folder your shell is in |
@@ -2530,7 +2531,8 @@ another way in:
 | Cmd+arrows (line start/end) | macOS Terminal | Fn+Shift+←/→ (Home/End) |
 | F1 (guide) | GNOME Terminal, Konsole (their help) | `Ctrl-b ?` |
 | Shift+←/→ (select) | Konsole (switching tabs) | `v` / `V`, Shift+Option/Alt+←/→ |
-| `Ctrl-b Shift-arrows` (move a pane) | Konsole (Shift+←/→) | `Ctrl-b H J K L` |
+| `Ctrl-b Shift-arrows` (move a pane) | Konsole (Shift+←/→) | `Ctrl-b w`, then arrows; or `Ctrl-b H J K L` |
+| `Ctrl-b Shift-↑/↓` (move a pane up or down) | macOS Terminal (sends them as plain ↑/↓, which move focus) | `Ctrl-b w`, then arrows; or `Ctrl-b K` / `J` |
 | Alt+←/→ (word left/right) | Windows Terminal (moving between its panes) | Ctrl+←/→ |
 | Ctrl-V (paste) | Windows Terminal (its own paste) | works the same: the paste replaces a selection |
 | Your terminal's own mouse selection | Raido, while it has the mouse (drag selects in Raido instead) | `Ctrl-b y` or `Ctrl-b Z` |

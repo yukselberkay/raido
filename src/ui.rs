@@ -4946,6 +4946,8 @@ fn footer(frame: &mut Frame, app: &App, area: Rect) {
         "DOCK"
     } else if app.resizing {
         "RESIZE"
+    } else if app.moving {
+        "MOVE"
     } else if app.help && app.help_focus {
         "GUIDE"
     } else if app.sidebar_focus {
@@ -5027,6 +5029,8 @@ fn footer(frame: &mut Frame, app: &App, area: Rect) {
     } else {
         let hints = if app.resizing {
             " ← → ↑ ↓ or h j k l resize the focused pane   Enter or Esc done"
+        } else if app.moving {
+            " ← → ↑ ↓ or h j k l move the focused pane: trade places, or take that side   Enter or Esc done"
         } else if app.dock_list.is_some() {
             " ↑ ↓ choose   Enter or 1-9 bring back   x close the pane   Esc"
         } else if let Some(find) = &app.find {
@@ -5038,7 +5042,7 @@ fn footer(frame: &mut Frame, app: &App, area: Rect) {
         } else if app.copy.is_some() {
             " hjkl/arrows move   w b words   0 $ line   g G top/end   PgUp PgDn   v V select   y copy   / ? search   n N next   q leave"
         } else if app.prefix {
-            " % split  \" stack  c shell  a/A AI beside/below  m preview  v review AI changes  t themes  arrows focus  ⇧arrows move  space flip  d dock  D docked  y mouse  r resize  z zoom  Z copy view  [ copy mode  +/-/0 text size  x close  ? help"
+            " % split  \" stack  c shell  a/A AI beside/below  m preview  v review AI changes  t themes  arrows focus  ⇧arrows or w move  space flip  d dock  D docked  y mouse  r resize  z zoom  Z copy view  [ copy mode  +/-/0 text size  x close  ? help"
         } else if app.sidebar_focus && !app.git_focus && app.explorer_search.is_some() {
             " type to search names and text   ↑ ↓ preview   PgUp PgDn page   Enter open at the line   ^U clear   Esc back to the tree"
         } else if app.sidebar_focus && !app.git_focus {
@@ -5180,6 +5184,10 @@ fn help(frame: &mut Frame, app: &mut App, rect: Rect) {
         (
             "Ctrl-b Shift-arrows / HJKL",
             "Move the pane: swap, or take that whole side",
+        ),
+        (
+            "Ctrl-b w, arrows",
+            "Move the pane with plain arrows (Enter done)",
         ),
         ("Ctrl-b Space", "Flip split: side by side ↔ stacked"),
         (

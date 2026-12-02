@@ -757,6 +757,8 @@ pub struct App {
     pub mouse_released: bool,
     /// Resize mode (Ctrl-b r): arrows resize the focused pane until Enter or Esc.
     pub resizing: bool,
+    /// Move mode (Ctrl-b w): arrows move the focused pane until Enter or Esc.
+    pub moving: bool,
     /// Files AI agents changed that you haven't kept or undone yet.
     pub changes: review::Changes,
 }
@@ -891,6 +893,7 @@ impl App {
             asked_by_typing: false,
             mouse_released: false,
             resizing: false,
+            moving: false,
             copy_view: None,
             changes: review::Changes::new(root.clone()),
         };
@@ -3373,6 +3376,9 @@ impl App {
         if self.resizing {
             return self.resize_key(key);
         }
+        if self.moving {
+            return self.move_key(key);
+        }
         if self.hover.take().is_some() && key.code == KeyCode::Esc {
             return Ok(());
         }
@@ -4399,6 +4405,12 @@ impl App {
                 self.zoom = false;
                 self.notice("Resize: ← → ↑ ↓ or h j k l · Enter or Esc when done");
             }
+            KeyCode::Char('w') if self.visible().len() < 2 => self.notice("Only one pane"),
+            KeyCode::Char('w') => {
+                self.moving = true;
+                self.zoom = false;
+                self.notice("Move: ← → ↑ ↓ or h j k l move the pane · Enter or Esc when done");
+            }
             KeyCode::Char('D') => self.open_dock_list(),
             KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down => {
                 if key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -4704,7 +4716,34 @@ impl App {
             }
         }
         self.sidebar_focus = false;
-        self.notice("Pane moved · Ctrl-b Shift+arrows move it on · Ctrl-b Space flips");
+        self.notice(if self.moving {
+            "Pane moved · arrows move it on · Enter or Esc when done"
+        } else {
+            "Pane moved · Ctrl-b Shift+arrows move it on · Ctrl-b Space flips"
+        });
+    }
+    /// Move mode (Ctrl-b w): each arrow (or h j k l) moves the focused pane as
+    /// Ctrl-b Shift+arrow does, without Ctrl-b again or Shift. macOS Terminal.app
+    /// sends Shift+↑ and Shift+↓ as plain arrows, so this is the way to move panes
+    /// up and down there. Any other key ends it and does its usual job.
+    fn move_key(&mut self, key: KeyEvent) -> Result<()> {
+        let direction = match key.code {
+            KeyCode::Left | KeyCode::Char('h') => KeyCode::Left,
+            KeyCode::Right | KeyCode::Char('l') => KeyCode::Right,
+            KeyCode::Up | KeyCode::Char('k') => KeyCode::Up,
+            KeyCode::Down | KeyCode::Char('j') => KeyCode::Down,
+            KeyCode::Enter | KeyCode::Esc | KeyCode::Char('w') | KeyCode::Char('q') => {
+                self.moving = false;
+                self.notice("Moved");
+                return Ok(());
+            }
+            _ => {
+                self.moving = false;
+                return self.key(key);
+            }
+        };
+        self.move_pane(direction);
+        Ok(())
     }
     /// Resize mode (Ctrl-b r): each arrow moves the focused pane's nearest split on
     /// that axis by 5%, without Ctrl-b again; it works where the OS keeps
@@ -11174,6 +11213,53 @@ env = { OPENAI_BASE_URL = "http://localhost:8080/v1" }
         app.config.mouse = false;
         toggle(&mut app);
         assert!(app.message.contains("mouse = false"));
+    }
+    #[test]
+    fn move_mode_moves_stacked_panes_with_plain_arrows() {
+        // A big pane with a smaller one under it. Terminal.app sends Shift+↑ as a
+        // plain ↑, which after Ctrl-b moves focus; move mode needs no Shift.
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().into(), None, false).unwrap();
+        let big = app.focused;
+        app.split_editor(Axis::Vertical).unwrap();
+        let small = app.focused;
+        app.tiles.resize(small, Axis::Vertical, 20);
+        let area = Rect::new(0, 0, 120, 40);
+        let at = |app: &mut App, id| {
+            app.rectangles.clear();
+            app.tiles.rectangles(area, &mut app.rectangles);
+            app.rectangles.iter().find(|(i, _)| *i == id).unwrap().1
+        };
+        let (top, bottom) = (at(&mut app, big), at(&mut app, small));
+        assert!(top.height > bottom.height);
+        press(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Char('w'), KeyModifiers::NONE);
+        assert!(app.moving);
+        assert!(screen(&mut app, 100, 20).join("\n").contains("MOVE"));
+        press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(
+            at(&mut app, small),
+            top,
+            "the small pane takes the big place"
+        );
+        assert_eq!(at(&mut app, big), bottom);
+        assert_eq!(app.focused, small);
+        // It keeps moving until Enter or Esc: j takes it back down.
+        press(&mut app, KeyCode::Char('j'), KeyModifiers::NONE);
+        assert_eq!(at(&mut app, small), bottom);
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!app.moving);
+        // Any other key ends it and does its usual job.
+        press(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Char('w'), KeyModifiers::NONE);
+        press(&mut app, KeyCode::Char(':'), KeyModifiers::NONE);
+        assert!(!app.moving && app.input.is_some());
+        // Alone, there's nothing to move.
+        let dir = tempfile::tempdir().unwrap();
+        let mut alone = App::new(dir.path().into(), None, false).unwrap();
+        press(&mut alone, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        press(&mut alone, KeyCode::Char('w'), KeyModifiers::NONE);
+        assert!(!alone.moving && alone.message.contains("Only one pane"));
     }
     #[test]
     fn resize_mode_resizes_with_plain_arrows() {
