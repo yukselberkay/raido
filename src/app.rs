@@ -6150,6 +6150,48 @@ impl App {
         self.mode = Mode::Normal;
         Ok(())
     }
+    /// `:git 7a3a96c`: that commit's diff in the Git pane. Any name Git knows for a
+    /// commit works: a short or full hash, a branch, a tag, `HEAD~2`.
+    fn git_commit(&mut self, name: &str) -> Result<()> {
+        // A leading dash would be read as one of Git's options.
+        let hash = (!name.starts_with('-'))
+            .then(|| {
+                crate::workspace::git(
+                    &self.root,
+                    &[
+                        "rev-parse",
+                        "--verify",
+                        "--quiet",
+                        &format!("{name}^{{commit}}"),
+                    ],
+                )
+            })
+            .flatten()
+            .map(|out| String::from_utf8_lossy(&out).trim().to_string())
+            .filter(|hash| !hash.is_empty())
+            .with_context(|| format!("No commit {name} in this repository"))?;
+        let open = self
+            .panes
+            .iter()
+            .find(|(_, p)| matches!(p, Pane::Git(_)))
+            .map(|(id, _)| *id);
+        match open {
+            Some(id) => {
+                self.focused = id;
+                self.sidebar_focus = false;
+                self.mode = Mode::Normal;
+            }
+            None => self.git_pane()?,
+        }
+        if let Some(Pane::Git(view)) = self.panes.get_mut(&self.focused) {
+            view.show(hash.clone());
+        }
+        self.notice(format!(
+            "Commit {} · n N next file · y copies the hash · Esc back to the graph",
+            &hash[..hash.len().min(10)]
+        ));
+        Ok(())
+    }
     fn git_pane_key(&mut self, key: KeyEvent) -> Result<()> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let Some(Pane::Git(view)) = self.panes.get_mut(&self.focused) else {
@@ -7977,7 +8019,10 @@ impl App {
                     self.sidebar_focus = true;
                     self.git_focus = true;
                 }
-                _ => bail!("Use :git (open / focus / zoom the Git pane), :git all or :git side"),
+                _ if arg.split_whitespace().count() == 1 => self.git_commit(arg)?,
+                _ => bail!(
+                    "Use :git (open / focus / zoom the Git pane), :git all, :git side or :git 7a3a96c (a commit)"
+                ),
             },
             // :ai new (Ctrl-b n): a new conversation in the AI pane.
             "ai" if matches!(arg, "new" | "fresh") => self.new_conversation()?,
@@ -11945,6 +11990,87 @@ env = { OPENAI_BASE_URL = "http://localhost:8080/v1" }
         prefix_g(&mut app);
         assert_eq!(app.focused, git_id);
         assert_eq!(app.panes.len(), 2, "one Git pane, reused");
+    }
+    #[test]
+    fn git_with_a_commit_opens_its_diff() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| -> String {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+                .args([
+                    "-c",
+                    "init.defaultBranch=main",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .arg("-C")
+                .arg(dir.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "first change"]);
+        let first = git(&["rev-parse", "HEAD"]);
+        std::fs::write(dir.path().join("a.txt"), "two\n").unwrap();
+        git(&["commit", "-q", "-am", "second change"]);
+        let second = git(&["rev-parse", "HEAD"]);
+        let mut app = App::new(dir.path().into(), None, false).unwrap();
+        // The diff shown, and the commit selected in the graph once it has loaded.
+        let shown = |app: &mut App| -> (String, Option<String>, String) {
+            for _ in 0..300 {
+                app.tick();
+                if let Some(Pane::Git(view)) = app.panes.get(&app.focused) {
+                    let diff = view.diff.as_ref().unwrap();
+                    if !diff.loading && view.selected().is_some() {
+                        let text: Vec<&str> = diff.lines.iter().map(|l| l.text.as_str()).collect();
+                        return (
+                            diff.hash.clone(),
+                            view.selected().map(|c| c.hash.clone()),
+                            text.join("\n"),
+                        );
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("the diff never loaded");
+        };
+        // A short hash opens the Git pane on that commit's diff.
+        app.command(&format!("git {}", &first[..7])).unwrap();
+        let (hash, selected, text) = shown(&mut app);
+        assert_eq!(hash, first);
+        assert_eq!(
+            selected.as_deref(),
+            Some(first.as_str()),
+            "selected for Esc"
+        );
+        assert!(
+            text.contains("first change") && text.contains("+one"),
+            "{text}"
+        );
+        let pane = app.focused;
+        // Branches and HEAD~N work too, in the same pane, which doesn't maximize.
+        app.command("git main").unwrap();
+        assert_eq!(shown(&mut app).0, second);
+        app.command("git HEAD~1").unwrap();
+        assert_eq!(shown(&mut app).0, first);
+        assert_eq!((app.focused, app.zoom, app.panes.len()), (pane, false, 2));
+        // Esc goes back to the graph, on that commit.
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        let Some(Pane::Git(view)) = app.panes.get(&pane) else {
+            unreachable!()
+        };
+        assert!(view.diff.is_none());
+        assert_eq!(view.selected().unwrap().hash, first);
+        // Not a commit, or one of Git's options: refused.
+        let error = app.command("git nothing-here").unwrap_err().to_string();
+        assert!(error.contains("No commit nothing-here"), "{error}");
+        assert!(app.command("git --output=x").is_err());
+        assert!(!dir.path().join("x").exists());
     }
     #[cfg(unix)]
     #[test]

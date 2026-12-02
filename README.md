@@ -736,7 +736,8 @@ the **Git pane**, docked full-width along the bottom:
   its language's colors from your theme, as in the editor; a green or red tint and
   the `+` / `-` sign mark added and removed lines (the same colors as the editor's
   change marks). Renames show as `old → new`, and tabs are expanded so Go code lines
-  up.
+  up. **`:git 7a3a96c`** opens any commit's changes straight away: a short or full
+  id, a branch, a tag or `HEAD~2`, selected in the graph for when you press Esc.
 - **Explain a commit** — `e` on a commit (or in its changes), or `:explain <commit>`
   with any commit id, branch or `HEAD~2`, asks the agent in your AI pane to explain
   and review it. Raido types the request into the AI pane you used last (Claude
@@ -2078,6 +2079,7 @@ Set `restore_session = false` in `config.toml` to turn sessions off everywhere.
 :minimap [on|off]         Hide / show the minimap beside editors
 :run name                 Launch an explicitly configured command plugin
 :git / :git all           Git pane: open, focus, or maximize / show all branches
+:git 7a3a96c              A commit's changes in the Git pane (id, branch, tag, HEAD~2)
 :changes [keep|undo]      Review AI agents' changes / keep all / undo all (asks)
 :mention                  Type a reference to your file and selection into the AI pane (Ctrl-b i)
 :image                    Attach the clipboard's image, else your latest screenshot, in the AI pane (Ctrl-b I)

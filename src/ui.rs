@@ -5269,6 +5269,10 @@ fn help(frame: &mut Frame, app: &mut App, rect: Rect) {
             "Git pane: branches, graph; Enter on a commit shows its diff",
         ),
         (
+            ":git 7a3a96c",
+            "That commit's diff (an id, branch, tag or HEAD~2)",
+        ),
+        (
             ":changes  or  Ctrl-b v",
             "Review what AI agents changed: y keeps, x undoes a change",
         ),

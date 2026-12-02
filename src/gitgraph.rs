@@ -89,6 +89,8 @@ pub struct GitView {
     pub detail: Option<(String, Vec<String>)>,
     /// The diff of a commit, shown over the graph (Enter on a commit; Esc closes it).
     pub diff: Option<Diff>,
+    /// A commit to select once the graph has it (`:git HASH` before it loaded).
+    wanted: Option<String>,
     receiver: Option<Receiver<Snapshot>>,
     detail_receiver: Option<Receiver<(String, Vec<String>)>>,
     last: Instant,
@@ -109,6 +111,7 @@ impl GitView {
             details: true,
             detail: None,
             diff: None,
+            wanted: None,
             receiver: None,
             detail_receiver: None,
             last: Instant::now(),
@@ -180,6 +183,26 @@ impl GitView {
         }
         self.commit = self.commit.min(self.data.commits.len().saturating_sub(1));
         self.branch = self.branch.min(self.data.branches.len().saturating_sub(1));
+        self.select_wanted();
+    }
+
+    /// Show commit `hash`'s changes (`:git HASH`), selected in the graph too, now or
+    /// once the graph has loaded, so Esc goes back to it there.
+    pub fn show(&mut self, hash: String) {
+        self.wanted = Some(hash.clone());
+        self.select_wanted();
+        self.diff = Some(Diff::load(self.root.clone(), hash));
+    }
+
+    fn select_wanted(&mut self) {
+        let Some(wanted) = &self.wanted else {
+            return;
+        };
+        if let Some(i) = self.data.commits.iter().position(|c| &c.hash == wanted) {
+            self.commit = i;
+            self.focus = Focus::Commits;
+            self.wanted = None;
+        }
     }
 
     pub fn selected(&self) -> Option<&Commit> {
