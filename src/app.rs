@@ -7444,6 +7444,10 @@ impl App {
         if !crate::lsp::on_path(program) {
             bail!("{name} is not installed (`{program}` not on PATH) · install: {hint}");
         }
+        // Its own panel of the changes it made stays closed: Ctrl-b v has them.
+        if program == "claude" {
+            crate::claude_config::close_diff_panel();
+        }
         let exists = |program: &str, id: &str| match program {
             "claude" => claude_conversation_exists(id),
             "gemini" => crate::conversations::gemini_conversation_exists(id),

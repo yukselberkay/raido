@@ -925,6 +925,14 @@ gitignored file.
 The review needs a Git repository (`git init` makes one) and lasts while Raido runs.
 Set `review_changes = false` to turn it off.
 
+**Claude Code's own diff panel stays closed.** In its full-screen view, Claude Code
+opens a panel of its changes beside the conversation once it has edited files, in a
+pane 144 columns or wider. The review already has those changes, so before starting
+Claude Code, Raido saves that panel as closed: Claude's own preference
+(`"diffSidebarOpen": false` in `~/.claude.json`), as closing the panel does, and
+only when it isn't set yet. `/diff` in Claude Code still opens or closes the panel,
+and Claude remembers which; it's Claude's preference, so it holds outside Raido too.
+
 ### Screenshots and images in AI panes
 
 Three ways to hand an AI pane a screenshot:
