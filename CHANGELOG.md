@@ -20,6 +20,21 @@ release (0.2 → 0.3) may change keys, settings or behavior, and a patch release
   moves the preview beside it. Splitting first (`Ctrl-b %` or `Ctrl-b "`) and then
   opening a file fills the new pane.
 
+- **`:git 7a3a96c` opens a commit's changes** in the Git pane, as Enter on it in
+  the graph does, without scrolling the graph to find it. Any name Git knows for a
+  commit works: a short or full id, a branch, a tag, `HEAD~2`. The commit is
+  selected in the graph too, so Esc goes back to it there.
+
+- **The review names the file you're reviewing.** Its bottom edge says which file
+  the cursor is in and which of its changes, `app.py · change 2 of 5 · file 1 of 3`,
+  so the `y` / `x` keys have a file to go with once its heading has scrolled away.
+
+- **Move mode** (`Ctrl-b w`): arrows or `h j k l` move the focused pane, trading
+  places with the pane there or taking that whole side, until Enter or Esc, as
+  `Ctrl-b r` resizes. In macOS Terminal, `Ctrl-b Shift+↑` / `Shift+↓` arrive as plain
+  arrows and moved the focus instead, so a pane stacked above or below another
+  couldn't be moved; `Ctrl-b K` and `J` still work too.
+
 - **Suggestions while you write notes.** ```` ``` ```` on a line of its own opens a
   code block: the languages pop up (the note's own first), and the one you pick
   comes with the closing fence, the cursor inside; Enter on an opening fence
@@ -410,6 +425,14 @@ release (0.2 → 0.3) may change keys, settings or behavior, and a patch release
   instead of waiting for `r` or a fold. It looks only at the folders on show.
 
 ### Changed
+
+- **Claude Code's own diff panel stays closed in AI panes.** Its full-screen view
+  opens a panel of its changes beside the conversation once it has edited files, in
+  panes 144 columns or wider, which Raido's often are; the review (`Ctrl-b v`) shows
+  those changes already. Before starting Claude Code, Raido saves Claude's
+  preference `"diffSidebarOpen": false` in `~/.claude.json` when it isn't set,
+  leaving the rest of the file as it was. `/diff` in Claude still opens the panel,
+  and Claude keeps that choice, also outside Raido.
 
 - **When an AI can't answer, the next one does.** The docs (`docs_ai`) and the
   review's explanations (`review_ai`) asked only the first AI installed of their
