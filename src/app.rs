@@ -655,6 +655,9 @@ pub struct App {
     /// revision then). The next file browsed takes its place there, as it takes the
     /// preview's, unless that file was opened with Enter or edited.
     peek_pane: Option<(usize, usize, u64)>,
+    /// The editor browsing previews in, and what it showed before: put back when the
+    /// file browsed to opens beside it instead (Ctrl-o).
+    browsed_over: Option<(usize, Pane)>,
     /// The agent skill was installed or refreshed this session.
     skill_ready: bool,
     /// Screen position of the editor cursor, recorded at draw time for popups.
@@ -763,14 +766,30 @@ pub struct App {
     pub changes: review::Changes,
 }
 
-/// How a file opens: [`App::open`] gives it a pane of its own; going to a definition
-/// or back shows it in the pane you're in; browsing the explorer or Git list
-/// previews it in one pane beside the editor.
+/// How a file opens: [`App::open`] shows it in the editor you're in, in place of the
+/// file there; Ctrl-o gives it a pane of its own beside that editor, which stays as
+/// it is (an empty pane is filled instead); going to a definition or back shows it
+/// in the pane you're in even when it is on screen elsewhere; browsing the explorer
+/// or Git list previews it in the editor.
 #[derive(Clone, Copy, PartialEq)]
 enum Open {
-    Pane,
+    Replace,
+    Beside,
     Here,
     Peek,
+}
+
+/// The key that opens a file beside the editor where Enter opens it in its place:
+/// Ctrl-o in every terminal, and Alt-Enter or Shift-Enter in those that send them
+/// apart from Enter (macOS Terminal sends neither).
+fn opens_beside(key: &KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Char('o') => key.modifiers.contains(KeyModifiers::CONTROL),
+        KeyCode::Enter => key
+            .modifiers
+            .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT),
+        _ => false,
+    }
 }
 
 impl App {
@@ -843,6 +862,7 @@ impl App {
             recent: Vec::new(),
             peek: None,
             peek_pane: None,
+            browsed_over: None,
             skill_ready: false,
             cursor_at: None,
             jumps: Vec::new(),
@@ -959,10 +979,11 @@ impl App {
         self.mode = Mode::Normal;
         id
     }
-    /// Open a file in a pane of its own beside the editor, leaving that one as it
-    /// is; or go to the pane showing it already. An empty pane is filled instead.
+    /// Open a file in the editor you're in, in place of the file there (that one
+    /// stays open: Tab or `:bn` brings it back); or go to the pane showing it
+    /// already.
     pub fn open(&mut self, path: &Path) -> Result<()> {
-        self.open_file(path, Open::Pane)
+        self.open_file(path, Open::Replace)
     }
     /// Remember `path` as opened just now, for the finder.
     fn opened(&mut self, path: &Path) {
@@ -1013,11 +1034,15 @@ impl App {
         let Some(finder) = self.finder.as_mut() else {
             return Ok(());
         };
+        if opens_beside(&key) {
+            let finder = self.finder.take().expect("finder open");
+            return self.finder_open(&finder, Open::Beside);
+        }
         match key.code {
             KeyCode::Esc => self.finder = None,
             KeyCode::Enter => {
                 let finder = self.finder.take().expect("finder open");
-                return self.finder_open(&finder);
+                return self.finder_open(&finder, Open::Replace);
             }
             KeyCode::Up | KeyCode::BackTab => finder.step(-1),
             KeyCode::Char('p' | 'k') if ctrl => finder.step(-1),
@@ -1041,17 +1066,18 @@ impl App {
         }
         Ok(())
     }
-    /// Enter in the finder: the chosen file, at the line after a `:` (`main.rs:42`);
-    /// with none, the path typed: a folder shown in the explorer, else a new file.
-    fn finder_open(&mut self, finder: &crate::finder::Finder) -> Result<()> {
+    /// Enter in the finder (Ctrl-o: beside the editor): the chosen file, at the line
+    /// after a `:` (`main.rs:42`); with none, the path typed: a folder shown in the
+    /// explorer, else a new file.
+    fn finder_open(&mut self, finder: &crate::finder::Finder, how: Open) -> Result<()> {
         let (typed, line) = finder.target();
         let typed = typed.trim();
         if !typed.is_empty() && self.root.join(typed).is_dir() {
             return self.show_folder(&self.root.join(typed));
         }
         match finder.chosen() {
-            Some(file) => self.open(Path::new(file))?,
-            None if !typed.is_empty() => self.open(Path::new(typed))?,
+            Some(file) => self.open_file(Path::new(file), how)?,
+            None if !typed.is_empty() => self.open_file(Path::new(typed), how)?,
             None => return Ok(()),
         }
         if let (Some(line), Some(b)) = (line, self.active_buffer()) {
@@ -1257,9 +1283,10 @@ impl App {
                     _ => SIDEBAR_PAGE,
                 };
                 search.selected = search.selected.saturating_add_signed(step).min(last);
-                return self.show_hit(true);
+                return self.show_hit(Open::Peek);
             }
-            KeyCode::Enter => return self.show_hit(false),
+            _ if opens_beside(&key) => return self.show_hit(Open::Beside),
+            KeyCode::Enter => return self.show_hit(Open::Replace),
             KeyCode::Tab => {
                 self.git_focus = true;
                 return Ok(());
@@ -1299,9 +1326,9 @@ impl App {
             search.start(&self.root);
         }
     }
-    /// Open the selected search result at its line, the match highlighted; `peek`
-    /// previews it and keeps the explorer focused.
-    fn show_hit(&mut self, peek: bool) -> Result<()> {
+    /// Open the selected search result at its line, the match highlighted, as `how`
+    /// says: browsing previews it and keeps the explorer focused.
+    fn show_hit(&mut self, how: Open) -> Result<()> {
         let Some(search) = &self.explorer_search else {
             return Ok(());
         };
@@ -1310,10 +1337,8 @@ impl App {
         };
         let query = search.query.clone();
         let path = self.root.join(&hit.path);
-        if peek {
-            self.open_file(&path, Open::Peek)?;
-        } else {
-            self.open(&path)?;
+        self.open_file(&path, how)?;
+        if how != Open::Peek {
             self.sidebar_focus = false;
         }
         let canonical = path.canonicalize().unwrap_or(path);
@@ -1353,36 +1378,144 @@ impl App {
             }
         }
     }
-    /// A document pane that is filled rather than split when a file opens: one
-    /// showing nothing yet (an empty, unnamed buffer) or a file only being browsed.
-    /// The focused pane first, then the others on screen.
-    fn spare_pane(&self) -> Option<usize> {
-        let preview = self.peek_slot();
-        let spare = |pane: usize| {
-            let buffer = match self.panes.get(&pane) {
-                Some(p) if p.viewed().is_some() => {
-                    let peeked = match p {
-                        Pane::Sheet(view) => view.peeked,
-                        Pane::Hex(view) => view.peeked,
-                        Pane::Archive(view) => view.peeked,
-                        _ => false,
-                    };
-                    return peeked && self.tiles.contains(pane);
-                }
-                Some(p) => match p.buffer() {
-                    Some(b) => b,
-                    None => return false,
-                },
-                None => return false,
-            };
-            let b = &self.buffers[buffer];
-            let blank = b.path.is_none() && !b.dirty && b.text.len_chars() == 0;
-            let browsed = self.peek_pane == Some((pane, buffer, b.revision));
-            self.tiles.contains(pane) && (blank || browsed || preview == Some(buffer))
+    /// A pane on screen showing nothing yet: an empty, unnamed buffer.
+    fn blank(&self, pane: usize) -> bool {
+        let shown = match self.panes.get(&pane) {
+            Some(p) if p.viewed().is_none() => p.buffer(),
+            _ => None,
         };
+        shown.is_some_and(|id| {
+            let b = &self.buffers[id];
+            b.path.is_none() && !b.dirty && b.text.len_chars() == 0
+        }) && self.tiles.contains(pane)
+    }
+    /// A pane on screen showing a file only being browsed, which the next file
+    /// browsed replaces.
+    fn browsed(&self, pane: usize) -> bool {
+        let browsed = match self.panes.get(&pane) {
+            Some(Pane::Sheet(view)) if view.buffer.is_none() => view.peeked,
+            Some(Pane::Hex(view)) => view.peeked,
+            Some(Pane::Archive(view)) => view.peeked,
+            Some(p) => p.buffer().is_some_and(|id| {
+                self.peek_slot() == Some(id)
+                    || self.peek_pane == Some((pane, id, self.buffers[id].revision))
+            }),
+            None => false,
+        };
+        browsed && self.tiles.contains(pane)
+    }
+    /// A document pane that is filled rather than split or replaced when a file
+    /// opens: one showing nothing yet or a file only being browsed. The focused
+    /// pane first, then the others on screen.
+    fn spare_pane(&self) -> Option<usize> {
         std::iter::once(self.focused)
             .chain(self.panes.keys().copied())
-            .find(|&pane| spare(pane))
+            .find(|&pane| self.blank(pane) || self.browsed(pane))
+    }
+    /// The editor a file opens in or beside: the focused one, else the first on
+    /// screen. Any document pane: an editor, a rendered note, a grid, a hex dump.
+    fn editor_pane(&self) -> Option<usize> {
+        if self.panes.get(&self.focused).is_some_and(Pane::document) {
+            return Some(self.focused);
+        }
+        self.panes
+            .iter()
+            .find(|(pane, p)| self.tiles.contains(**pane) && p.document())
+            .map(|(pane, _)| *pane)
+    }
+    /// Show `view`, a file that isn't on screen yet, as `how` asks. `spare` is
+    /// [`App::spare_pane`] and `over` the editor browsing previewed in, both as
+    /// they were before the file was read. True when 12 panes are open, so that
+    /// the file took the editor's place instead of going beside it.
+    fn place(
+        &mut self,
+        how: Open,
+        view: Pane,
+        spare: Option<usize>,
+        over: Option<(usize, Pane)>,
+    ) -> bool {
+        let target = self.editor_pane();
+        let focused = (target == Some(self.focused)).then_some(self.focused);
+        match how {
+            // In the pane browsing uses, else in the editor, which comes back when
+            // the file opens beside it.
+            Open::Peek => {
+                if let Some(pane) = spare.or(target) {
+                    self.focused = pane;
+                    let was = self.panes.insert(pane, view);
+                    self.browsed_over = match over {
+                        Some((at, was)) if at == pane => Some((pane, was)),
+                        _ if spare.is_some() => None,
+                        _ => was.map(|was| (pane, was)),
+                    };
+                }
+                false
+            }
+            // An empty pane is filled; else beside the editor, leaving it as it is.
+            Open::Beside => {
+                let blank = std::iter::once(self.focused)
+                    .chain(self.panes.keys().copied())
+                    .find(|&pane| self.blank(pane));
+                match (blank, target) {
+                    (Some(blank), _) => {
+                        self.focused = blank;
+                        self.panes.insert(blank, view);
+                        false
+                    }
+                    (None, Some(beside)) if self.panes.len() < 12 => {
+                        self.focused = beside;
+                        self.add_pane(view, self.split_axis(beside));
+                        false
+                    }
+                    (None, Some(full)) => {
+                        self.focused = full;
+                        self.panes.insert(full, view);
+                        true
+                    }
+                    (None, None) => {
+                        self.add_pane(view, Axis::Horizontal);
+                        false
+                    }
+                }
+            }
+            // In the editor you're in; from elsewhere, in a pane showing nothing
+            // yet or a file browsed, else in the first editor on screen.
+            Open::Replace | Open::Here => {
+                match focused.or(spare).or(target) {
+                    Some(pane) => {
+                        self.focused = pane;
+                        self.panes.insert(pane, view);
+                    }
+                    None => {
+                        self.add_pane(view, Axis::Horizontal);
+                    }
+                }
+                false
+            }
+        }
+    }
+    /// Ctrl-o on a file `pane` shows already: when browsing put it there in place
+    /// of the file in `over`, that file comes back and the one browsed to moves
+    /// beside it; else that pane is focused.
+    fn beside_shown(&mut self, pane: usize, over: Option<(usize, Pane)>) {
+        self.focused = pane;
+        let moved = match over {
+            Some((at, was)) if at == pane && self.panes.len() < 12 => self.panes.insert(pane, was),
+            _ => None,
+        };
+        match moved {
+            Some(mut view) => {
+                if let Some(peeked) = view.peeked() {
+                    *peeked = false;
+                }
+                self.add_pane(view, self.split_axis(pane));
+            }
+            None => {
+                if let Some(peeked) = self.panes.get_mut(&pane).and_then(Pane::peeked) {
+                    *peeked = false;
+                }
+            }
+        }
     }
     /// Side by side while both halves keep about 60 columns of code, else one above
     /// the other.
@@ -1427,14 +1560,13 @@ impl App {
             );
         }
         let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
-        let document = |p: &Pane| p.document();
-        // Browsing previews beside an editor that's open; it never opens the first.
-        if peek
-            && !self
-                .panes
-                .iter()
-                .any(|(id, p)| self.tiles.contains(*id) && document(p))
-        {
+        // What the editor browsing previews in showed before, while it still does.
+        let over = self
+            .browsed_over
+            .take()
+            .filter(|(pane, _)| self.browsed(*pane));
+        // Browsing previews in an editor that's open; it never opens the first.
+        if peek && self.editor_pane().is_none() {
             return Ok(());
         }
         let existing = self
@@ -1500,54 +1632,32 @@ impl App {
                 Pane::Editor(id)
             }
         };
-        // The editor to fill or split: the focused one, else the first on screen.
-        let target = if self.panes.get(&self.focused).is_some_and(document) {
-            Some(self.focused)
-        } else {
-            self.panes
-                .iter()
-                .find(|(pane, p)| self.tiles.contains(**pane) && document(p))
-                .map(|(pane, _)| *pane)
-        };
         let shown = self
             .panes
             .iter()
             .find(|(pane, p)| self.tiles.contains(**pane) && p.buffer() == Some(id))
             .map(|(pane, _)| *pane);
         let mut crowded = false;
-        match (how, shown, spare, target) {
+        match (how, shown, self.editor_pane()) {
             // Going to a definition or back: in this pane, like Vim.
-            (Open::Here, _, _, Some(here)) => {
+            (Open::Here, _, Some(here)) => {
                 self.focused = here;
                 self.panes.insert(here, view());
             }
+            (Open::Beside, Some(there), _) => self.beside_shown(there, over),
             // On screen already: go there. A file browsing just loaded in place of
             // the last one shows as its kind wants (rendered or not).
-            (_, Some(there), ..) => {
+            (_, Some(there), _) => {
                 if existing.is_none() {
                     self.panes.insert(there, view());
                 }
-                if !peek {
+                if peek {
+                    self.browsed_over = over;
+                } else {
                     self.focused = there;
                 }
             }
-            (_, None, Some(blank), _) => {
-                self.focused = blank;
-                self.panes.insert(blank, view());
-            }
-            // Beside the editor that's open, leaving it as it is.
-            (_, None, None, Some(beside)) if self.panes.len() < 12 => {
-                self.focused = beside;
-                self.add_pane(view(), self.split_axis(beside));
-            }
-            (_, None, None, Some(full)) => {
-                crowded = true;
-                self.focused = full;
-                self.panes.insert(full, view());
-            }
-            (_, _, _, None) => {
-                self.add_pane(view(), Axis::Horizontal);
-            }
+            (_, None, _) => crowded = self.place(how, view(), spare, over),
         }
         // A file open already, browsed onto the screen: its pane is browsing's now.
         if peek && existing.is_some() && shown.is_none() {
@@ -1567,7 +1677,7 @@ impl App {
         if peek {
             self.sidebar_focus = true;
             self.notice(format!(
-                "Previewing {} · Enter to edit{eol}",
+                "Previewing {} · Enter to edit · Ctrl-o beside{eol}",
                 self.buffers[id].name()
             ));
             return Ok(());
@@ -1591,8 +1701,7 @@ impl App {
         (buffer.revision == revision && !buffer.dirty && shown <= 1).then_some(id)
     }
     /// Open a read-only view of a file (`make` builds it) where `open_file` would
-    /// open a file: in a pane showing nothing or only being browsed, else beside
-    /// the editor. One on screen already is focused. `keys` say what to try.
+    /// open a file. One on screen already is focused. `keys` say what to try.
     fn open_viewer(
         &mut self,
         path: &Path,
@@ -1602,15 +1711,13 @@ impl App {
     ) -> Result<()> {
         let peek = how == Open::Peek;
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let document = |p: &Pane| p.document();
-        let on_screen = |app: &Self, wanted: &dyn Fn(&Pane) -> bool| {
-            app.panes
-                .iter()
-                .find(|(id, p)| app.tiles.contains(**id) && wanted(p))
-                .map(|(id, _)| *id)
-        };
-        // Browsing previews beside an editor that's open; it never opens the first.
-        if peek && on_screen(self, &document).is_none() {
+        let spare = self.spare_pane();
+        let over = self
+            .browsed_over
+            .take()
+            .filter(|(pane, _)| self.browsed(*pane));
+        // Browsing previews in an editor that's open; it never opens the first.
+        if peek && self.editor_pane().is_none() {
             return Ok(());
         }
         let name = workspace::printable(
@@ -1619,10 +1726,20 @@ impl App {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
         );
-        let shown = on_screen(self, &|p| p.viewed() == Some(canonical.as_path()));
-        let crowded = match shown {
-            Some(there) => {
-                if !peek {
+        let shown = self
+            .panes
+            .iter()
+            .find(|(id, p)| self.tiles.contains(**id) && p.viewed() == Some(canonical.as_path()))
+            .map(|(id, _)| *id);
+        let crowded = match (how, shown) {
+            (Open::Beside, Some(there)) => {
+                self.beside_shown(there, over);
+                false
+            }
+            (_, Some(there)) => {
+                if peek {
+                    self.browsed_over = over;
+                } else {
                     if let Some(peeked) = self.panes.get_mut(&there).and_then(Pane::peeked) {
                         *peeked = false;
                     }
@@ -1630,35 +1747,7 @@ impl App {
                 }
                 false
             }
-            None => {
-                let view = make(canonical.clone(), peek);
-                let target = if self.panes.get(&self.focused).is_some_and(document) {
-                    Some(self.focused)
-                } else {
-                    on_screen(self, &document)
-                };
-                match (self.spare_pane(), target) {
-                    (Some(spare), _) => {
-                        self.focused = spare;
-                        self.panes.insert(spare, view);
-                        false
-                    }
-                    (None, Some(beside)) if self.panes.len() < 12 => {
-                        self.focused = beside;
-                        self.add_pane(view, self.split_axis(beside));
-                        false
-                    }
-                    (None, Some(full)) => {
-                        self.focused = full;
-                        self.panes.insert(full, view);
-                        true
-                    }
-                    (None, None) => {
-                        self.add_pane(view, Axis::Horizontal);
-                        false
-                    }
-                }
-            }
+            (_, None) => self.place(how, make(canonical.clone(), peek), spare, over),
         };
         let crowded = if crowded {
             " · 12 panes are open, so it took this one's place"
@@ -1667,7 +1756,9 @@ impl App {
         };
         if peek {
             self.sidebar_focus = true;
-            self.notice(format!("Previewing {name} · Enter to open{crowded}"));
+            self.notice(format!(
+                "Previewing {name} · Enter to open · Ctrl-o beside{crowded}"
+            ));
             return Ok(());
         }
         self.opened(&canonical);
@@ -2347,7 +2438,8 @@ impl App {
                     .explain_when_quiet(&self.config.review_ai, !busy.is_empty());
             }
         }
-        // A file copied out of an archive opens beside it, as any file does.
+        // A file copied out of an archive opens beside it: the archive stays, to open
+        // the next.
         for (pane, archive, done) in copies {
             self.redraw = true;
             match done {
@@ -2356,7 +2448,7 @@ impl App {
                         self.focused = pane;
                         self.sidebar_focus = false;
                     }
-                    match self.open_file(&copy, Open::Pane) {
+                    match self.open_file(&copy, Open::Beside) {
                         Ok(()) => {
                             let name = copy
                                 .file_name()
@@ -2816,7 +2908,7 @@ impl App {
                         }
                         self.sidebar_focus = true;
                         self.git_focus = false;
-                        return self.show_hit(false);
+                        return self.show_hit(Open::Replace);
                     }
                 } else if inside(self.explorer_rows) {
                     let index = self.tree.offset + usize::from(at.1 - self.explorer_rows.y);
@@ -4819,12 +4911,15 @@ impl App {
             self.peek_selected();
             return Ok(());
         }
+        // Enter opens the selected file in the editor, Ctrl-o beside it.
+        let beside = opens_beside(&key);
+        let how = if beside { Open::Beside } else { Open::Replace };
         if self.git_focus {
             match key.code {
-                KeyCode::Enter => {
+                KeyCode::Enter | KeyCode::Char('o') if key.code == KeyCode::Enter || beside => {
                     if let Some((_, path)) = self.git.changes.get(self.git_selected) {
                         let path = self.root.join(path);
-                        self.open(&path)?;
+                        self.open_file(&path, how)?;
                     }
                 }
                 KeyCode::Esc => self.sidebar_focus = false,
@@ -4840,6 +4935,7 @@ impl App {
             }
             KeyCode::Right | KeyCode::Char('l') => self.tree.right()?,
             KeyCode::Enter => self.tree.activate()?,
+            KeyCode::Char('o') if beside => self.tree.activate()?,
             KeyCode::Char(' ') => {
                 self.tree.toggle()?;
                 None
@@ -4875,7 +4971,7 @@ impl App {
             _ => None,
         };
         if let Some(path) = path {
-            self.open(&path)?;
+            self.open_file(&path, how)?;
         }
         Ok(())
     }
@@ -10565,7 +10661,7 @@ while True:
         assert_eq!(app.config.docs_ai, ["off"]);
     }
     #[test]
-    fn browsing_past_files_open_already_keeps_to_one_preview_pane() {
+    fn browsing_past_files_open_already_previews_them_in_the_editor() {
         let dir = tempfile::tempdir().unwrap();
         for name in ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "f.rs"] {
             std::fs::write(dir.path().join(name), format!("// {name}\n")).unwrap();
@@ -10595,31 +10691,48 @@ while True:
                 .unwrap(),
             "a.rs"
         );
-        // Each file shows beside a.rs in the one preview pane, those open already too.
+        // Each file shows in the editor in place of a.rs, those open already too.
         for name in ["b.rs", "c.rs", "d.rs", "e.rs", "f.rs"] {
             press(&mut app, KeyCode::Down, KeyModifiers::NONE);
-            assert_eq!(shown(&app), ["a.rs", name], "browsing onto {name}");
+            assert_eq!(shown(&app), [name], "browsing onto {name}");
             assert!(app.sidebar_focus);
         }
         // And back up, past them again.
         for name in ["e.rs", "d.rs", "c.rs"] {
             press(&mut app, KeyCode::Up, KeyModifiers::NONE);
-            assert_eq!(shown(&app), ["a.rs", name], "browsing back onto {name}");
+            assert_eq!(shown(&app), [name], "browsing back onto {name}");
         }
-        // Enter keeps the file it shows: the next file goes beside it.
+        // Enter keeps the file it shows; a.rs stays open, out of view.
         press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(shown(&app), ["c.rs"]);
+        assert!(app.buffers.iter().any(|b| b.name() == "a.rs"));
+        // Ctrl-o on a file browsed to: c.rs comes back, with that file beside it.
         press(&mut app, KeyCode::Char('e'), KeyModifiers::CONTROL);
         press(&mut app, KeyCode::Up, KeyModifiers::NONE);
-        assert_eq!(shown(&app), ["a.rs", "b.rs", "c.rs"]);
-        // Past c.rs, on screen already, d.rs takes the preview's place again.
+        assert_eq!(shown(&app), ["b.rs"]);
+        press(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
+        assert_eq!(shown(&app), ["b.rs", "c.rs"]);
+        assert!(!app.sidebar_focus);
+        let b = app.focused;
+        assert_eq!(app.buffers[app.buffer_id().unwrap()].name(), "b.rs");
+        // Past c.rs, on screen already, d.rs shows in the editor you were in.
+        press(&mut app, KeyCode::Char('e'), KeyModifiers::CONTROL);
         press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(shown(&app), ["b.rs", "c.rs"]);
         press(&mut app, KeyCode::Down, KeyModifiers::NONE);
-        assert_eq!(shown(&app), ["a.rs", "c.rs", "d.rs"]);
-        // An edit keeps it too.
+        assert_eq!(shown(&app), ["c.rs", "d.rs"]);
+        assert!(
+            matches!(app.panes.get(&b), Some(Pane::Editor(id)) if app.buffers[*id].name() == "d.rs")
+        );
+        // An edited file isn't browsed past: it stays open, edits and all.
         let d = app.buffers.iter().position(|b| b.name() == "d.rs").unwrap();
         app.buffers[d].insert("edit ");
         press(&mut app, KeyCode::Down, KeyModifiers::NONE);
-        assert_eq!(shown(&app), ["a.rs", "c.rs", "d.rs", "e.rs"]);
+        assert_eq!(shown(&app), ["c.rs", "e.rs"]);
+        assert!(app.buffers[d].dirty);
+        // Ctrl-o on e.rs now leaves d.rs where e.rs was, with e.rs beside it.
+        press(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
+        assert_eq!(shown(&app), ["c.rs", "d.rs", "e.rs"]);
     }
     #[test]
     fn browsing_the_explorer_previews_files_in_one_reused_buffer() {
@@ -10667,94 +10780,134 @@ while True:
         assert!(!app.sidebar_focus);
         assert_eq!(shown(&app), second);
         assert_eq!(app.panes.len(), 1);
-        // Browsing on previews beside the open file, which stays as it is.
+        // Browsing on previews in that editor; the open file stays open.
         press(&mut app, KeyCode::Char('e'), KeyModifiers::CONTROL);
         press(&mut app, KeyCode::Up, KeyModifiers::NONE);
-        assert_eq!(shown(&app), second, "the open file stays");
-        let preview = app.focused;
-        assert_ne!(preview, 0);
-        assert_eq!(shown_in(&app, preview), first);
+        assert_eq!(shown(&app), first);
         assert!(app.sidebar_focus);
         assert_eq!(app.buffers.len(), start + 2);
-        // The next preview reuses that pane.
+        assert!(app.message.contains("Ctrl-o beside"), "{}", app.message);
+        // The next preview reuses that buffer.
         press(&mut app, KeyCode::Up, KeyModifiers::NONE);
-        let third = shown_in(&app, preview);
+        let third = shown(&app);
         assert!(third != first && third != second && third.ends_with(".txt"));
-        assert_eq!((app.panes.len(), shown(&app)), (2, second.clone()));
-        // Enter on a previewed file keeps it in its pane.
-        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
-        assert_eq!(app.focused, preview);
+        assert_eq!((app.panes.len(), app.buffers.len()), (1, start + 2));
+        // Ctrl-o opens it beside the file it stood in for, which comes back.
+        press(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
         assert_eq!(app.panes.len(), 2);
-        // An edited preview is kept, not replaced: the next goes beside it, past the
-        // files on screen already.
+        assert_eq!(shown(&app), second);
+        assert_eq!(shown_in(&app, app.focused), third);
+        assert!(!app.sidebar_focus);
+        // Enter on a file browsed to keeps it in the editor you're in.
         press(&mut app, KeyCode::Char('e'), KeyModifiers::CONTROL);
         press(&mut app, KeyCode::Down, KeyModifiers::NONE);
-        let edited = app.focused;
-        assert_eq!(shown_in(&app, edited), first);
-        assert_eq!(app.panes.len(), 3);
-        let Some(Pane::Editor(id)) = app.panes.get(&edited) else {
-            panic!("editor pane")
-        };
-        let id = *id;
-        app.buffers[id].insert("edit ");
-        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
-        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
-        assert!(app.buffers[id].dirty);
-        assert_eq!(shown_in(&app, edited), first);
-        assert_eq!(app.panes.len(), 4);
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(shown_in(&app, app.focused), first);
+        assert_eq!((app.panes.len(), shown(&app)), (2, second.clone()));
+        assert_eq!(app.buffers.len(), start + 3);
     }
     #[test]
-    fn opening_a_file_gives_it_a_pane_of_its_own() {
+    fn opening_a_file_replaces_the_editor_and_ctrl_o_opens_it_beside() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["a.rs", "b.rs", "c.rs", "d.rs"] {
+        for name in ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs"] {
             std::fs::write(dir.path().join(name), format!("// {name}\n")).unwrap();
         }
         let file = |name: &str| dir.path().join(name);
-        // The empty pane Raido starts with takes the first file.
-        let mut app = App::new(dir.path().into(), Some(file("a.rs")), false).unwrap();
-        assert_eq!(app.panes.len(), 1);
-        let a = app.focused;
         let name = |app: &App, pane| match app.panes.get(&pane) {
             Some(Pane::Editor(id)) => app.buffers[*id].name(),
             _ => String::new(),
         };
-        // Another goes beside it; the first stays as it is.
+        // Ctrl-o fills the empty pane Raido starts with rather than split it.
+        let mut app = App::new(dir.path().into(), None, false).unwrap();
+        app.open_file(&file("a.rs"), Open::Beside).unwrap();
+        assert_eq!(app.panes.len(), 1);
+        let a = app.focused;
+        assert_eq!(name(&app, a), "a.rs");
+        // Another file takes its place in the editor; a.rs stays open, out of view.
         screen(&mut app, 200, 40);
         app.open(&file("b.rs")).unwrap();
-        let b = app.focused;
-        assert_ne!(a, b);
+        assert_eq!((app.focused, app.panes.len()), (a, 1));
+        assert_eq!(name(&app, a), "b.rs");
+        assert!(app.buffers.iter().any(|b| b.name() == "a.rs"));
+        // Ctrl-o in Ctrl-p opens one beside it, which stays as it is.
+        let finder = |app: &mut App, typed: &str, modifiers: KeyModifiers| {
+            press(app, KeyCode::Char('p'), KeyModifiers::CONTROL);
+            for c in typed.chars() {
+                press(app, KeyCode::Char(c), KeyModifiers::NONE);
+            }
+            let code = if modifiers == KeyModifiers::CONTROL {
+                KeyCode::Char('o')
+            } else {
+                KeyCode::Enter
+            };
+            press(app, code, modifiers);
+        };
+        finder(&mut app, "a.rs", KeyModifiers::CONTROL);
+        let beside = app.focused;
+        assert_ne!(beside, a);
         assert_eq!(
-            (name(&app, a), name(&app, b)),
-            ("a.rs".into(), "b.rs".into())
+            (name(&app, a), name(&app, beside)),
+            ("b.rs".into(), "a.rs".into())
         );
         let rect = |app: &App, pane| app.rectangles.iter().find(|(i, _)| *i == pane).unwrap().1;
         screen(&mut app, 200, 40);
-        assert_eq!(rect(&app, a).y, rect(&app, b).y, "side by side");
+        assert_eq!(rect(&app, a).y, rect(&app, beside).y, "side by side");
         // One already on screen is focused, not opened again.
-        app.open(&file("a.rs")).unwrap();
+        app.open(&file("b.rs")).unwrap();
         assert_eq!((app.focused, app.panes.len()), (a, 2));
-        // :e and Ctrl-p open the same way; a pane too narrow to halve is stacked.
+        // Enter in Ctrl-p and :e open in the editor you're in.
+        finder(&mut app, "c.rs", KeyModifiers::NONE);
+        assert_eq!((app.focused, app.panes.len()), (a, 2));
+        assert_eq!(name(&app, a), "c.rs");
+        app.command("e d.rs").unwrap();
+        assert_eq!(
+            (app.focused, app.panes.len(), name(&app, a)),
+            (a, 2, "d.rs".into())
+        );
+        // Alt-Enter and Shift-Enter, where the terminal sends them, open beside too;
+        // a pane too narrow to halve is stacked.
         screen(&mut app, 150, 40);
-        app.command("e c.rs").unwrap();
-        let c = app.focused;
-        assert_eq!((app.panes.len(), name(&app, c)), (3, "c.rs".into()));
+        finder(&mut app, "b.rs", KeyModifiers::ALT);
+        let b = app.focused;
+        assert_eq!((app.panes.len(), name(&app, b)), (3, "b.rs".into()));
         screen(&mut app, 150, 40);
-        assert_eq!(rect(&app, a).x, rect(&app, c).x, "stacked");
+        assert_eq!(rect(&app, a).x, rect(&app, b).x, "stacked");
+        app.focused = a;
+        finder(&mut app, "c.rs", KeyModifiers::SHIFT);
+        assert_eq!(app.panes.len(), 4);
+        // A fresh split (Ctrl-b %) takes the next file, the editor beside it staying.
+        app.focused = b;
+        app.split_editor(Axis::Horizontal).unwrap();
+        let fresh = app.focused;
+        app.open(&file("e.rs")).unwrap();
+        assert_eq!((app.focused, name(&app, fresh)), (fresh, "e.rs".into()));
+        assert_eq!((name(&app, b), app.panes.len()), ("b.rs".into(), 5));
+        // From a pane that isn't an editor, a file opens in the first editor.
+        let shell = app.add_pane(Pane::Ai(None), Axis::Horizontal);
+        app.open(&file("b.rs")).unwrap();
+        assert_eq!(app.focused, b);
+        app.focused = shell;
+        let first = app.editor_pane().unwrap();
+        app.open(&file("d.rs")).unwrap();
+        assert_eq!((app.focused, name(&app, first)), (first, "d.rs".into()));
         // Going to a definition stays in the pane.
-        app.open_file(&file("d.rs"), Open::Here).unwrap();
-        assert_eq!((app.focused, app.panes.len()), (c, 3));
-        assert_eq!(name(&app, c), "d.rs");
-        // With 12 panes open, a file takes the focused one's place, and says so.
-        for n in 0..9 {
+        app.focused = fresh;
+        app.open_file(&file("b.rs"), Open::Here).unwrap();
+        assert_eq!((app.focused, app.panes.len()), (fresh, 6));
+        assert_eq!(name(&app, fresh), "b.rs");
+        // With 12 panes open, Ctrl-o takes the focused editor's place, and says so.
+        for n in 0..6 {
             let path = file(&format!("more{n}.rs"));
             std::fs::write(&path, "").unwrap();
-            app.open(&path).unwrap();
+            app.open_file(&path, Open::Beside).unwrap();
         }
         assert_eq!(app.panes.len(), 12);
         let last = app.focused;
-        app.open(&file("c.rs")).unwrap();
+        let one_more = file("one_more.rs");
+        std::fs::write(&one_more, "").unwrap();
+        app.open_file(&one_more, Open::Beside).unwrap();
         assert_eq!((app.panes.len(), app.focused), (12, last));
-        assert_eq!(name(&app, last), "c.rs");
+        assert_eq!(name(&app, last), "one_more.rs");
         assert!(app.message.contains("12 panes are open"), "{}", app.message);
     }
     #[test]
@@ -13752,11 +13905,12 @@ env = { OPENAI_BASE_URL = "http://localhost:8080/v1" }
                 .values()
                 .any(|p| matches!(p, Pane::Sheet(view) if view.peeked))
         };
+        // Browsing previews in the editor itself.
         app.open_file(&root.join("a.txt"), Open::Peek).unwrap();
-        assert_eq!(documents(&app), 2);
+        assert_eq!(documents(&app), 1);
         app.open_file(&root.join("budget.xlsx"), Open::Peek)
             .unwrap();
-        assert_eq!(documents(&app), 2);
+        assert_eq!(documents(&app), 1);
         assert!(peeked_sheet(&app));
         assert!(app.sidebar_focus);
         assert!(
@@ -13765,15 +13919,33 @@ env = { OPENAI_BASE_URL = "http://localhost:8080/v1" }
             app.message
         );
         app.open_file(&root.join("b.txt"), Open::Peek).unwrap();
-        assert_eq!(documents(&app), 2);
+        assert_eq!(documents(&app), 1);
         assert!(!peeked_sheet(&app));
-        // Opened for real, it stays when browsing goes on.
-        app.open_file(&root.join("budget.xlsx"), Open::Pane)
+        // Opened for real, in the editor.
+        app.open_file(&root.join("budget.xlsx"), Open::Replace)
             .unwrap();
-        assert!(matches!(app.panes.get(&app.focused), Some(Pane::Sheet(v)) if !v.peeked));
+        let sheet = app.focused;
+        assert!(matches!(app.panes.get(&sheet), Some(Pane::Sheet(v)) if !v.peeked));
+        assert_eq!(documents(&app), 1);
+        // A file browsed next takes its place for a while; Ctrl-o on it brings the
+        // spreadsheet back, with that file beside it.
         app.open_file(&root.join("a.txt"), Open::Peek).unwrap();
+        assert!(matches!(app.panes.get(&sheet), Some(Pane::Editor(_))));
+        app.open_file(&root.join("a.txt"), Open::Beside).unwrap();
+        assert_eq!(documents(&app), 2);
+        assert!(matches!(app.panes.get(&sheet), Some(Pane::Sheet(v)) if !v.peeked));
+        assert_ne!(app.focused, sheet);
+        assert!(matches!(app.panes.get(&app.focused), Some(Pane::Editor(_))));
+        // And a spreadsheet browsed to the same way moves beside a.txt.
+        let text = app.focused;
+        let other = root.join("other.xlsx");
+        std::fs::copy(root.join("budget.xlsx"), &other).unwrap();
+        app.open_file(&other, Open::Peek).unwrap();
+        assert!(matches!(app.panes.get(&text), Some(Pane::Sheet(v)) if v.peeked));
+        app.open_file(&other, Open::Beside).unwrap();
+        assert!(matches!(app.panes.get(&text), Some(Pane::Editor(_))));
+        assert!(matches!(app.panes.get(&app.focused), Some(Pane::Sheet(v)) if !v.peeked));
         assert_eq!(documents(&app), 3);
-        assert!(app.panes.values().any(|p| matches!(p, Pane::Sheet(_))));
     }
 
     #[test]

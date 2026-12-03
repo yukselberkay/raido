@@ -10,6 +10,16 @@ release (0.2 → 0.3) may change keys, settings or behavior, and a patch release
 
 ### Added
 
+- **`Ctrl-o` opens a file beside your editor.** Enter in the explorer, the Git
+  section, search results or `Ctrl-p` opens a file in the editor you're in, in place
+  of the file there (Tab or `:bn` brings that one back); `Ctrl-o` instead gives it a
+  pane of its own beside the editor, which stays as it is: side by side while both
+  keep about 60 columns of code, else stacked. Alt-Enter and Shift-Enter do the same
+  in terminals that send them apart from Enter (macOS Terminal sends neither). On a
+  file you're browsing, `Ctrl-o` brings back the file the preview stood in for and
+  moves the preview beside it. Splitting first (`Ctrl-b %` or `Ctrl-b "`) and then
+  opening a file fills the new pane.
+
 - **Suggestions while you write notes.** ```` ``` ```` on a line of its own opens a
   code block: the languages pop up (the note's own first), and the one you pick
   comes with the closing fence, the cursor inside; Enter on an opening fence
@@ -342,11 +352,6 @@ release (0.2 → 0.3) may change keys, settings or behavior, and a patch release
   keep yours (Raido names them once); the rest of that change comes in, and so does
   everything the AI writes after it. `:w` still won't write over the change it
   left out: `:e!` loads the file (`u` brings yours back), `:w!` saves yours.
-- **Browsing the explorer no longer opens a pane per file.** A file open already
-  (one whose pane you closed, one a definition took you to, one a restored session
-  loaded) showed in the preview pane, after which every file browsed opened in a
-  new pane of its own, until there was no room left. Browsing past such files now
-  keeps to the one preview pane; Enter or an edit keeps a file there, as before.
 - A long completion list (TypeScript's globals) no longer leaves out what you're
   typing: the suggestions for the word come first before the list is cut at 300.
 

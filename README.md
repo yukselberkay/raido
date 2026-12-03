@@ -379,9 +379,9 @@ panes; a **horizontal split** creates top/bottom panes.
 | Side by side ↔ stacked | `Ctrl-b Space` | `:flip` |
 
 Splits nest inside the focused pane. Splitting an editor initially shows the
-same buffer in both views; Tab or `:bn` in the new view shows another open file there
-(a file you open gets a pane of its own anyway). The buffer contents, cursor, and scroll position are shared when two views
-show the same buffer. Closing a terminal pane stops its terminal child process.
+same buffer in both views; a file you open next (`Ctrl-p`, the explorer) shows in
+the new view, and Tab or `:bn` there shows another open file. The buffer contents,
+cursor, and scroll position are shared when two views show the same buffer. Closing a terminal pane stops its terminal child process.
 A new shell starts in the folder the shell you're in has `cd`'d to (or the one you
 used last, or any other open shell), so `Ctrl-b c` in `/tmp/x` gives you another
 shell in `/tmp/x`; the status line names the folder. With no shell open it starts in
@@ -591,11 +591,12 @@ These shortcuts apply while the sidebar has focus (`FILES` or `GIT` in the statu
 
 | Key | Action |
 | --- | --- |
-| Up/Down or `k`/`j` | Select previous/next entry; a selected file is **previewed** in a pane beside your editor while focus stays here |
+| Up/Down or `k`/`j` | Select previous/next entry; a selected file is **previewed** in your editor while focus stays here |
 | PageUp/PageDown (Fn-↑/↓ on a Mac), Home/End | Move 5 entries up/down, or to the first/last entry (also in the Git section and in search results) |
 | Right or `l` | Expand directory; enter its first child if already expanded; open file |
 | Left or `h` | Collapse current directory or select parent |
-| Enter | Toggle directory / open selected file in a pane of its own and move focus to it |
+| Enter | Toggle directory / open selected file in your editor, in place of the file there, and move focus to it |
+| `Ctrl-o` | Open selected file **beside** your editor, which stays as it is (Alt-Enter or Shift-Enter too, in terminals that send them apart from Enter; macOS Terminal doesn't) |
 | Space | Fold or unfold the selected folder; on a file, fold the folder holding it |
 | `c` | Collapse all folders (also `:collapse`) |
 | `E` | Expand the selected folder and every folder inside it; on a top-level file, the whole project. `.git`, `target` and `node_modules` stay folded (also `:expand`) |
@@ -647,19 +648,28 @@ Font is installed, and otherwise shows plain markers in the same colors (`●` f
 `■` folders) instead of `?` or boxes. Force a style with `icons = "nerd"` or
 `icons = "basic"`, or hide icons with `icons = false`.
 
-**Each file you open gets a pane of its own**, beside the editor you're in, which
-stays as it is: from the explorer, `Ctrl-p`, `:e`, the Git section, search results,
-the review or an AI agent. Side by side while both halves keep about 60 columns of
-code, otherwise one above the other. A file already on screen is focused instead of
-opened twice, and the empty pane Raido starts with is filled rather than split. With
-12 panes open, the file takes the focused pane's place (the status line says so).
-Going to a definition (`gd`) and back (`Ctrl-o`) stay in the pane you're in, as in
-Vim; Tab and `:bn` switch a pane between the files you opened.
+**A file you open shows in the editor you're in**, in place of the file there, which
+stays open: Tab and `:bn` switch back to it. That goes for the explorer, `Ctrl-p`,
+`:e`, the Git section, search results, the review and AI agents; from a pane that
+isn't an editor (a shell, an AI pane, the review), the file shows in the first
+editor on screen. A file already on screen is focused instead of opened twice.
+Going to a definition (`gd`) and back (`Ctrl-o` in the editor) stay in the pane
+you're in, as in Vim.
 
-Browsing previews in one pane beside your editor, reusing a single preview buffer
-(like a VS Code preview tab), so walking past many files does not leave them all
-open. A previewed file stays open once you press Enter on it or edit it. In the Git
-section, Up/Down previews changed files the same way and Enter opens one. Git is
+**To open a file beside your editor**, which stays as it is, press **`Ctrl-o`**
+instead of Enter in the explorer, the Git section, search results or `Ctrl-p`
+(Alt-Enter and Shift-Enter do the same in terminals that send them apart from Enter;
+macOS Terminal sends neither). It goes side by side while both halves keep about 60
+columns of code, otherwise one above the other; an empty pane is filled instead, and
+with 12 panes open it takes the editor's place (the status line says so). Or make the
+pane first: `Ctrl-b %` or `Ctrl-b "` splits the editor, and the next file you open
+shows in the new pane.
+
+Browsing previews in your editor, reusing a single preview buffer (like a VS Code
+preview tab), so walking past many files does not leave them all open. A previewed
+file stays open once you press Enter on it or edit it, and `Ctrl-o` on it puts back
+the file you had open, with the previewed one beside it. In the Git section,
+Up/Down previews changed files the same way and Enter opens one. Git is
 read-only in the sidebar and refreshes periodically. Common status codes include
 `??` (untracked), `M` (modified), and `A` (added); the two columns distinguish
 index and working-tree status. Symlink directories are not recursively expanded.
@@ -1886,9 +1896,9 @@ Above the tree: the kind of archive, its files and folders, and their size (and
 packed size). Folders show how many files they hold; files their size and date. A
 small archive opens whole; a large one shows its top level (inside its only folder
 when it has one). Enter on a file copies it out, read-only, to a folder in your
-temporary directory and opens it as any file opens: text in an editor (with its
-highlighting and language server), a spreadsheet as a grid, an image as hex, an
-archive inside the archive as another tree. Saving that copy is refused. Copies
+temporary directory and opens it beside the archive, which stays for the next one:
+text in an editor (with its highlighting and language server), a spreadsheet as a
+grid, an image as hex, an archive inside the archive as another tree. Saving that copy is refused. Copies
 older than a week are cleared away; paths that would lead outside the folder, and
 files that hold more than the archive says, are refused.
 
@@ -1966,7 +1976,8 @@ word, one after another, in the file's own name, shorter paths among equals. The
 matched letters are highlighted, each file shows its name and then its folder, and
 `●` marks the ones already open. With nothing typed, the files you opened last come
 first. Case is ignored unless you type a capital. ↑/↓ (`Ctrl-n`/`Ctrl-p`, Tab) choose,
-Enter opens, `Ctrl-u` clears, Escape closes, and a paste goes into the query.
+Enter opens it in your editor, `Ctrl-o` beside it, `Ctrl-u` clears, Escape closes,
+and a paste goes into the query.
 `main.rs:42` opens it on line 42. It lists the project's files as Git sees them
 (new ones too, ignored ones not), else every file but `.git`, `target` and
 `node_modules`, read in the background. A path nothing matches opens as a new file
