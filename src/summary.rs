@@ -352,12 +352,17 @@ fn floor(text: &str, mut at: usize) -> usize {
 /// of each file's diff went in.
 pub fn prompt(files: &[&FileDiff], known: &[(&str, &str)]) -> (String, Vec<Fit>) {
     let mut out = String::from(
-        "An AI coding agent just changed a developer's project. Explain the changes \
-briefly to the developer, who is reviewing them to keep or undo.\n\n\
+        "An AI coding agent just changed a developer's project. Tell the developer, \
+who will keep or undo it, what it did: the features it added and the bugs it fixed, \
+as someone using the program would notice them. Say how the code does it only when \
+that is all the change is (a refactor, tests, docs). Be as short and simple as you \
+can: plain everyday words, a function's name only when it helps, no filler, no \
+praise, no repeating the file's name. Start each sentence with a verb such as \
+Adds, Fixes, Removes or Changes.\n\n\
 Answer in exactly this form, as plain text without Markdown:\n\
-FILE <the path exactly as written after ===>: <one short sentence, at most 25 words: what changed in this file and how it works>\n\
+FILE <the path exactly as written after ===>: <one short sentence, at most 15 words: the feature added or the bug fixed here>\n\
 (one FILE line for every file in the diff below)\n\
-OVERALL: <two to four short sentences about the whole change, every file listed here included: what it does, how the pieces work together, and anything worth checking>\n",
+OVERALL: <one or two short sentences, at most 40 words, on the whole change, every file listed here included: the features it adds and the bugs it fixes. Only when something looks wrong or risky, end with one short sentence starting \"Check:\">\n",
     );
     if !known.is_empty() {
         out.push_str("\nFiles explained before, unchanged since:\n");
@@ -990,6 +995,7 @@ mod tests {
         };
         let (prompt, fits) = prompt(&[&file], &[]);
         assert_eq!(fits, [Fit::Whole]);
+        assert!(prompt.contains("at most 15 words") && prompt.contains("at most 40 words"));
         assert!(prompt.contains("=== x.txt (modified, +1 -0)\n@@ -8,3 +8,4 @@\n a\n a\n a\n+b\n"));
         let many = vec![file.clone(); 2000];
         assert!(prompt.len() < MAX_DIFF + 2000);

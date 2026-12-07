@@ -854,9 +854,10 @@ change did to the code, and at the end it sums up the whole change:
   at the end counts it all up, names new and deleted files, and lists the new
   definitions with their comments.
 - **With an AI, by itself:** once an agent stops changing files, an AI reads the
-  diff and writes a sentence per file and a few sentences about the change as a
-  whole: what it does, how the pieces fit together, and what's worth checking. They
-  appear above the outline, marked `◆`, usually by the time you open the review.
+  diff and writes a short, plain sentence per file and one or two about the change
+  as a whole: the features it adds and the bugs it fixes, and what to check only
+  when something looks risky. They appear above the outline, marked `◆`, usually by
+  the time you open the review.
   It asks once per round of agent changes, and only the files with new changes go;
   keeping or undoing changes yourself asks nothing. `s` asks at once instead of
   waiting, and with `review_ai_auto = false` nothing is sent until you press `s`.

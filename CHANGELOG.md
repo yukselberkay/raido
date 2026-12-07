@@ -426,6 +426,12 @@ release (0.2 → 0.3) may change keys, settings or behavior, and a patch release
 
 ### Changed
 
+- **The review's AI explanations are shorter and plainer.** They say which
+  features the change adds and which bugs it fixes, in everyday words: a sentence
+  of at most 15 words per file and one or two for the whole change, instead of up to
+  25 words per file and four sentences on how the code works. "Check:" follows only
+  when something looks risky.
+
 - **Claude Code's own diff panel stays closed in AI panes.** Its full-screen view
   opens a panel of its changes beside the conversation once it has edited files, in
   panes 144 columns or wider, which Raido's often are; the review (`Ctrl-b v`) shows
