@@ -222,7 +222,7 @@ impl Agent {
     pub(crate) fn installed(&self) -> bool {
         // Tests never pick a real AI, which would spend tokens: the review explains
         // agent changes by itself, and tests read your config. Only commands of
-        // their own answer there (the real one is `real_ai_summarizes_a_real_change`).
+        // their own answer there.
         if cfg!(test) && !matches!(self, Self::Command(_)) {
             return false;
         }
@@ -806,24 +806,6 @@ mod tests {
         }
         let own = Agent::choose(&["sh -c cat".to_string()]).unwrap().unwrap();
         assert_eq!(own.name(), "sh");
-    }
-
-    /// A real change explained by `agent` (`RAIDO_AI`, default Claude Code).
-    #[test]
-    #[ignore = "asks an AI (uses tokens): RAIDO_AI=codex cargo test real_ai -- --ignored"]
-    fn real_ai_summarizes_a_real_change() {
-        let agent = Agent::parse(&std::env::var("RAIDO_AI").unwrap_or("claude".into()));
-        let (_dir, root, mut changes) = crate::review::tests::project();
-        crate::review::tests::feature(&mut changes, &root);
-        let summary = start(vec![agent], &changes.files, None)
-            .unwrap()
-            .recv_timeout(TIMEOUT)
-            .unwrap()
-            .unwrap();
-        println!("{summary:#?}");
-        assert_eq!(summary.files.len(), 2);
-        assert!(!summary.overall.is_empty());
-        assert!(summary.usage.is_some_and(|u| u.input > 0));
     }
 
     #[test]

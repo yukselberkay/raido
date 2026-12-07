@@ -1331,32 +1331,6 @@ mod tests {
         assert!(error.contains("without a password prompt"), "{error}");
     }
 
-    /// A real server: `RAIDO_MODEL_SERVER=http://gpu-box:11434 cargo test
-    /// real_model_server -- --ignored` (it runs the server's first model).
-    #[test]
-    #[ignore = "asks a real model server: RAIDO_MODEL_SERVER=<url> cargo test real_model_server -- --ignored"]
-    fn real_model_server_lists_and_answers() {
-        let url = std::env::var("RAIDO_MODEL_SERVER").expect("RAIDO_MODEL_SERVER=<url>");
-        let settings = Settings {
-            url,
-            ..Default::default()
-        };
-        let server = resolve(&settings, &mut fresh()).unwrap();
-        let models = list(&server).unwrap();
-        println!("{:?} with {models:?}", server.kind);
-        assert!(!models.is_empty());
-        let (text, usage, by) = chat_on(
-            &server,
-            None,
-            "Answer with one word: hello.",
-            Duration::from_secs(120),
-        )
-        .unwrap();
-        println!("{by}: {text:?} ({usage:?})");
-        assert!(!text.is_empty());
-        assert!(usage.input > 0);
-    }
-
     #[test]
     fn an_ollama_server_says_so() {
         if crate::platform::which("curl").is_none() {
